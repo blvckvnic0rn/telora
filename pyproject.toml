@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "telora"
 version = "0.3.0"
@@ -8,6 +12,12 @@ dependencies = ["pystray>=0.19", "pillow>=10.0", "pywebview>=5.0"]
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6"]
 build = ["pyinstaller>=6.6"]
+
+[tool.setuptools]
+packages = ["telora"]
+
+[tool.setuptools.package-data]
+telora = ["ui/*", "assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
