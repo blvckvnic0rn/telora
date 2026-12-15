@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.spec
+# Third-party binaries, fetched by scripts/fetch_scrcpy.ps1
+vendor/
+# Personal data: lives in %APPDATA%\Telora, never in the project
+config.json
+*.log
+*.lnk
+.claude/settings.local.json

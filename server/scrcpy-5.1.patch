@@ -1,0 +1,156 @@
+diff --git a/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java b/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
+index a7b741f..399acae 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
++++ b/server/src/main/java/com/genymobile/scrcpy/AndroidVersions.java
+@@ -28,7 +28,7 @@ public final class AndroidVersions {
+     public static final int API_33_ANDROID_13 = Build.VERSION_CODES.TIRAMISU;
+     public static final int API_34_ANDROID_14 = Build.VERSION_CODES.UPSIDE_DOWN_CAKE;
+     public static final int API_35_ANDROID_15 = Build.VERSION_CODES.VANILLA_ICE_CREAM;
+-    public static final int API_36_ANDROID_16 = Build.VERSION_CODES.BAKLAVA;
+-    public static final int API_37_ANDROID_17 = Build.VERSION_CODES.CINNAMON_BUN;
++    public static final int API_36_ANDROID_16 = 36; // Telora: literal, to build with the Android 15 SDK
++    public static final int API_37_ANDROID_17 = 37; // Telora: literal
+ 
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java b/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
+index 7933ea7..c173833 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/CaptureControl.java
+@@ -14,6 +14,9 @@ public class CaptureControl {
+     // Current instance of MediaCodec to "interrupt" on reset
+     private MediaCodec runningMediaCodec;
+ 
++    // Telora: replaces the MediaCodec input surface if not null
++    private YuvFeeder runningFeeder;
++
+     public synchronized boolean isResetRequested() {
+         return reset != 0;
+     }
+@@ -27,7 +30,9 @@ public class CaptureControl {
+     public synchronized void reset(int reason) {
+         assert reason != 0;
+         reset |= reason;
+-        if (runningMediaCodec != null) {
++        if (runningFeeder != null) {
++            runningFeeder.signalEnd();
++        } else if (runningMediaCodec != null) {
+             try {
+                 runningMediaCodec.signalEndOfInputStream();
+             } catch (IllegalStateException e) {
+@@ -36,7 +41,8 @@ public class CaptureControl {
+         }
+     }
+ 
+-    public synchronized void setRunningMediaCodec(MediaCodec runningMediaCodec) {
++    public synchronized void setRunningMediaCodec(MediaCodec runningMediaCodec, YuvFeeder runningFeeder) {
+         this.runningMediaCodec = runningMediaCodec;
++        this.runningFeeder = runningFeeder;
+     }
+ }
+diff --git a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+index 12255fb..cface77 100644
+--- a/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
++++ b/server/src/main/java/com/genymobile/scrcpy/video/SurfaceEncoder.java
+@@ -57,6 +57,9 @@ public class SurfaceEncoder implements AsyncProcessor {
+ 
+     private VideoConstraints videoConstraints;
+ 
++    // Telora: convert to YUV on the GPU, until it fails once
++    private boolean useYuvFeeder = true;
++
+     public SurfaceEncoder(SurfaceCapture capture, Streamer streamer, Options options) {
+         this.capture = capture;
+         this.captureControl = capture.getCaptureControl();
+@@ -125,20 +128,39 @@ public class SurfaceEncoder implements AsyncProcessor {
+                 format.setInteger(MediaFormat.KEY_HEIGHT, size.getHeight());
+ 
+                 Surface surface = null;
++                YuvFeeder feeder = null;
+                 boolean mediaCodecStarted = false;
+                 boolean captureStarted = false;
+                 try {
+-                    mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
+-                    surface = mediaCodec.createInputSurface();
++                    if (useYuvFeeder && YuvFeeder.isSupported(size)) {
++                        try {
++                            mediaCodec.configure(YuvFeeder.adaptFormat(format), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
++                            mediaCodec.start();
++                            mediaCodecStarted = true;
++                            feeder = new YuvFeeder(mediaCodec, size, maxFps);
++                            capture.start(feeder.start());
++                            captureStarted = true;
++                            Ln.i("Using GPU color conversion");
++                        } catch (IllegalStateException | IllegalArgumentException | IOException e) {
++                            Ln.w("GPU color conversion disabled: " + e);
++                            useYuvFeeder = false;
++                            retainedResetReasons = resetReasons;
++                            alive = true;
++                            continue;
++                        }
++                    } else {
++                        mediaCodec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
++                        surface = mediaCodec.createInputSurface();
+ 
+-                    capture.start(surface);
+-                    captureStarted = true;
++                        capture.start(surface);
++                        captureStarted = true;
+ 
+-                    mediaCodec.start();
+-                    mediaCodecStarted = true;
++                        mediaCodec.start();
++                        mediaCodecStarted = true;
++                    }
+ 
+                     // Set the MediaCodec instance to "interrupt" (by signaling an EOS) on reset
+-                    captureControl.setRunningMediaCodec(mediaCodec);
++                    captureControl.setRunningMediaCodec(mediaCodec, feeder);
+ 
+                     if (stopped.get()) {
+                         alive = false;
+@@ -150,7 +172,10 @@ public class SurfaceEncoder implements AsyncProcessor {
+                             streamer.writeSessionMeta(size.getWidth(), size.getHeight(), isClientResize);
+ 
+                             // If a reset is requested during encode(), it will interrupt the encoding by an EOS
+-                            encode(mediaCodec, streamer);
++                            encode(mediaCodec, streamer, feeder);
++                        }
++                        if (feeder != null && feeder.hasFailed()) {
++                            useYuvFeeder = false;
+                         }
+ 
+                         // The capture might have been closed internally (for example if the camera is disconnected)
+@@ -169,10 +194,13 @@ public class SurfaceEncoder implements AsyncProcessor {
+                     retainedResetReasons = resetReasons;
+                     alive = true;
+                 } finally {
+-                    captureControl.setRunningMediaCodec(null);
++                    captureControl.setRunningMediaCodec(null, null);
+                     if (captureStarted) {
+                         capture.stop();
+                     }
++                    if (feeder != null) {
++                        feeder.stop();
++                    }
+                     if (mediaCodecStarted) {
+                         try {
+                             mediaCodec.stop();
+@@ -255,7 +283,7 @@ public class SurfaceEncoder implements AsyncProcessor {
+         return 0;
+     }
+ 
+-    private void encode(MediaCodec codec, Streamer streamer) throws IOException {
++    private void encode(MediaCodec codec, Streamer streamer, YuvFeeder feeder) throws IOException {
+         MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+ 
+         boolean eos;
+@@ -270,6 +298,9 @@ public class SurfaceEncoder implements AsyncProcessor {
+                         // If this is not a config packet, then it contains a frame
+                         firstFrameSent = true;
+                         consecutiveErrors = 0;
++                        if (feeder != null) {
++                            feeder.onFrameEncoded();
++                        }
+                     }
+ 
+                     ByteBuffer codecBuffer = codec.getOutputBuffer(outputBufferId);
