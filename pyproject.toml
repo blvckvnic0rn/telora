@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "telora"
-version = "0.3.0"
+version = "0.3.1"
 description = "See a Google TV, Android TV or Fire TV on the PC and control it with mouse and keyboard"
 requires-python = ">=3.10"
 dependencies = ["pystray>=0.19", "pillow>=10.0", "pywebview>=5.0"]

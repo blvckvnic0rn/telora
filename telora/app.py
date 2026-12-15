@@ -250,5 +250,13 @@ class App:
         if open_now:
             self._background(self.window.show)
         self.icon.run_detached(setup=self._setup)
-        self.window.run()
+        try:
+            self.window.run()
+        except Exception:
+            # Without this the tray icon would stay, and the process with it, after the window failed to open
+            log.exception("the window could not open")
+            ctypes.windll.user32.MessageBoxW(None, self.t("err_window"), "Telora", 0x10)
+            return 1
+        finally:
+            self.icon.stop()
         return 0

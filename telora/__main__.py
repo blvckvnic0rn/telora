@@ -3,6 +3,7 @@
 import argparse
 import logging
 import sys
+from pathlib import Path
 
 from . import __version__
 from .config import Config
@@ -47,6 +48,13 @@ def main(argv=None) -> int:
 
     if args.command in ("on", "off", "status"):
         return run_command(args.command, args.tv)
+
+    if getattr(sys, "frozen", False):  # before .NET loads the window: a release unzipped from a download
+        from . import win
+
+        unblocked = win.unblock(Path(sys._MEIPASS))
+        if unblocked:
+            logging.getLogger("telora").info("removed the download mark from %s files", unblocked)
 
     from . import app  # needs a desktop session, the one-shot commands do not
 

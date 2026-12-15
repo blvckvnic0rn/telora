@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import zipfile
 from pathlib import Path
@@ -279,6 +280,33 @@ def test_search_updates_saved_tvs_and_lists_the_others(app, tv, monkeypatch):
     app.search()
     assert tv["address"] == MOVED and tv["name"] == "Living room" and app.online[tv["id"]]
     assert [found["name"] for found in app.describe()["found"]] == ["Kitchen"]
+
+
+def test_unblock_removes_the_download_mark(tmp_path):
+    from telora import win
+
+    (tmp_path / "lib").mkdir()
+    marked, clean = tmp_path / "lib" / "a.dll", tmp_path / "b.dll"
+    for path in (marked, clean):
+        path.write_bytes(b"x")
+    with open(f"{marked}:Zone.Identifier", "w") as stream:
+        stream.write("[ZoneTransfer]\nZoneId=3\n")
+    assert win.unblock(tmp_path) == 1
+    assert not os.path.exists(f"{marked}:Zone.Identifier") and marked.read_bytes() == b"x"
+
+
+def test_a_window_that_cannot_open_closes_telora(app, monkeypatch):
+    def broken():
+        raise RuntimeError("Failed to resolve Python.Runtime.Loader.Initialize")
+
+    shown, stopped = [], []
+    monkeypatch.setattr(app.window, "run", broken, raising=False)
+    monkeypatch.setattr(app.icon, "run_detached", lambda setup: None)
+    monkeypatch.setattr(app.icon, "stop", lambda: stopped.append(True))
+    monkeypatch.setattr(app_module.ctypes.windll.user32, "MessageBoxW", lambda *values: shown.append(values[1]))
+    monkeypatch.setattr(app_module, "INSTANCE_PORT", 47999)
+    assert app.start(open_now=False) == 1
+    assert stopped and "installer" in shown[0]
 
 
 def test_language_changes_at_once_and_is_kept(app, monkeypatch):
