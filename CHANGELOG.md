@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 - 2026-12-15
+
+- The portable zip no longer crashes at start with "Failed to resolve Python.Runtime.Loader.Initialize" when it was
+  unzipped from a download (#1): Telora removes the "downloaded from the Internet" mark from its own files before
+  opening its window.
+- If the window cannot open anyway, Telora explains what to do and closes, instead of staying in the tray.
+
 ## 0.3.0 - 2026-12-15
 
 First public release.

@@ -1,6 +1,7 @@
 """The few Win32 calls Telora needs, with their types: handles do not fit the default ctypes int."""
 
 import ctypes
+import os
 import time
 from ctypes import wintypes
 from pathlib import Path
@@ -184,6 +185,22 @@ def _open_clipboard() -> bool:
             return True
         time.sleep(0.03)
     return False
+
+
+def unblock(folder: Path) -> int:
+    """Remove the "downloaded from the Internet" mark (Zone.Identifier) from the files of a folder; how many had it.
+
+    Explorer copies the mark of a downloaded zip onto every file it extracts, and .NET Framework then refuses to load
+    the assemblies of the window (Python.Runtime.dll). Files that cannot be changed are left as they are.
+    """
+    count = 0
+    for path in folder.rglob("*"):
+        try:
+            os.remove(f"{path}:Zone.Identifier")
+            count += 1
+        except OSError:
+            pass
+    return count
 
 
 def pictures_dir() -> Path:
