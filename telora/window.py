@@ -167,6 +167,7 @@ class Window:
                 status = {"error": self.app.t(f"err_{error.code}")}
             if session is self.app.active:
                 self.call("onStatus", status)
+                session.on_status(status)
 
 
 class Api:

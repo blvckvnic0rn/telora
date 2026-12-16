@@ -233,6 +233,22 @@ class App:
             elif message == b"quit":
                 self.quit()
 
+    def _restore_cec(self) -> None:
+        """HDMI-CEC settings that a Telora which ended while waking a device could not put back."""
+        for tv in self.config.tvs():
+            if not tv["cec_saved"]:
+                continue
+            session = Session(self, tv)
+            try:
+                session.device.connect()
+                session.device.properties()
+                session.restore_cec()
+                log.info("HDMI-CEC settings of %s put back", tv["name"])
+            except DeviceError as error:
+                log.warning("HDMI-CEC settings of %s not put back: %s", tv["name"], error.code)
+            finally:
+                session.device.close()
+
     def _setup(self, tray) -> None:
         tray.visible = True
 
@@ -247,6 +263,7 @@ class App:
         server.listen()
         self._mutex = ctypes.windll.kernel32.CreateMutexW(None, False, RUNNING_MUTEX)  # released when the process ends
         threading.Thread(target=self._serve, args=(server,), daemon=True).start()
+        self._background(self._restore_cec)
         if open_now:
             self._background(self.window.show)
         self.icon.run_detached(setup=self._setup)

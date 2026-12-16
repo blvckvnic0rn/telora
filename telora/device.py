@@ -27,12 +27,11 @@ COMPONENT = re.compile(r"[\w.]+/[\w.$]+")
 VOLUME_COMMAND = (
     "{ cmd media_session volume --stream 3 --get; media volume --stream 3 --get; } 2>/dev/null | grep -m1 'volume is'"
 )
-# HDMI-CEC settings (Android 12 and later) with which the device leaves the TV alone: no "One Touch Play" when it
-# wakes, no TV turned off when it sleeps, no standby when the TV moves to another input. CEC stays on: turning it
-# on again would make the device claim the TV.
+# HDMI-CEC settings (Android 12 and later) with which a device wakes without "One Touch Play", so the TV stays on
+# its input. Set only while Telora wakes the device, then put back: left in place they change what its own remote
+# does (turning it off would only release the TV, which then wakes another device such as a game console).
 QUIET_CEC = {"power_control_mode": "none", "power_state_change_on_active_source_lost": "none"}
-# Older Android has none of these: CEC is turned off instead
-QUIET_CEC_OLD = {"hdmi_control_enabled": "0"}
+QUIET_SECONDS = 10  # after waking: the device announces itself to the TV within a few seconds
 
 
 def parse_cec_settings(output: str) -> dict[str, str]:
@@ -326,25 +325,21 @@ class Device(Adb):
     def tv_power(self) -> str:
         return parse_tv_power(self.shell("dumpsys hdmi_control"))
 
-    def quiet_cec(self) -> dict[str, str]:
-        return QUIET_CEC if self.sdk >= 31 else QUIET_CEC_OLD
+    @property
+    def can_wake_quietly(self) -> bool:
+        """Android 12 and later have the settings of QUIET_CEC. Older ones (Fire TV) may move the TV when they wake."""
+        return self.sdk >= 31
 
     def cec_settings(self) -> dict[str, str]:
-        """The current values of the settings that quiet_cec() changes."""
-        if self.sdk >= 31:
-            output = self.shell("; ".join(f"cmd hdmi_control cec_setting get {name}" for name in QUIET_CEC))
-            values = parse_cec_settings(output)
-            if set(values) != set(QUIET_CEC):
-                raise DeviceError("cec_unknown")
-            return values
-        value = self.shell("settings get global hdmi_control_enabled").strip()
-        return {"hdmi_control_enabled": "0" if value == "0" else "1"}  # "null": never set, so on
+        """The current values of the settings of QUIET_CEC."""
+        output = self.shell("; ".join(f"cmd hdmi_control cec_setting get {name}" for name in QUIET_CEC))
+        values = parse_cec_settings(output)
+        if set(values) != set(QUIET_CEC):
+            raise DeviceError("cec_unknown")
+        return values
 
     def set_cec_settings(self, values: dict[str, str]) -> None:
-        if self.sdk >= 31:
-            self.shell("; ".join(f"cmd hdmi_control cec_setting set {name} {value}" for name, value in values.items()))
-        else:
-            self.shell(f"settings put global hdmi_control_enabled {values['hdmi_control_enabled']}")
+        self.shell("; ".join(f"cmd hdmi_control cec_setting set {name} {value}" for name, value in values.items()))
 
     def turn_on(self, switch_input: bool = True) -> None:
         """Wake the device and, with switch_input, ask the TV over HDMI-CEC to turn on and show it."""

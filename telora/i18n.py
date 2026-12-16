@@ -99,6 +99,7 @@ TEXTS = {
         "waking": "Turning the TV on...",
         "err_unauthorized": "Accept the debugging request shown on the TV, then try again.",
         "err_unreachable": "The TV does not answer.",
+        "asleep_keep": "The device went to standby. Show the TV wakes it again without changing the input of the TV.",
         "err_window": "Telora could not open its window. If you unzipped it from a download, use the installer "
         "instead, or right-click the zip, choose Properties, tick Unblock and unzip it again.",
         "err_wake_failed": "The TV did not wake up.",
@@ -209,6 +210,8 @@ TEXTS = {
         "waking": "Accendo la TV...",
         "err_unauthorized": "Accetta la richiesta di debug comparsa sulla TV, poi riprova.",
         "err_unreachable": "La TV non risponde.",
+        "asleep_keep": "Il dispositivo è andato in standby. Mostra la TV lo risveglia senza cambiare l'ingresso "
+        "della TV.",
         "err_window": "Telora non è riuscito ad aprire la finestra. Se l'hai estratto da uno zip scaricato, usa "
         "l'installer, oppure clic destro sullo zip, Proprietà, spunta Annulla blocco ed estrailo di nuovo.",
         "err_wake_failed": "La TV non si è riattivata.",

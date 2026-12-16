@@ -49,12 +49,12 @@ with Fire OS are supported; the newest Fire TV models with Vega OS are not, beca
 
 **TV input.** Opening a device normally moves the TV to its input. To keep the TV on another input (a game console,
 say) and use the device only from the PC, choose **TV input: Keep** in the sidebar. The sound then plays only on the
-PC, since the TV does not show the device. While its tab is open Telora sets
-two HDMI-CEC settings of the device: `power_control_mode` and `power_state_change_on_active_source_lost` to `none`.
-The device then wakes without claiming the TV, does not turn the TV off when it sleeps, and does not go to standby when
-the TV moves to another input. HDMI-CEC itself stays on, because turning it on again would make the device claim the TV.
-Closing the tab puts the old values back (after a crash, opening the TV again does it). Android before 12 (Fire TV) has
-no such settings, so there HDMI-CEC is turned off while the tab is open: not tested yet.
+PC, since the TV does not show the device. When Telora has to wake the device it first sets two of its HDMI-CEC
+settings, `power_control_mode` and `power_state_change_on_active_source_lost`, to `none`, so the device wakes without
+claiming the TV, and puts the old values back ten seconds later. Nothing else changes on the device: its own remote
+works as usual. If the device goes to standby while you watch it, the video stops; **Show the TV** wakes it again the
+same way. If Telora ends during those ten seconds, it puts the settings back at its next start. Android before 12
+(Fire TV) has no such settings: there the TV may still move to the device when it wakes.
 
 ## Use
 
