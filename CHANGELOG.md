@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2 - 2026-12-16
 
 - TV input "Keep" changes the HDMI-CEC settings of the device only while Telora wakes it, then puts them back. Before,
   they stayed changed while the tab was open, or for good if the PC was shut down with the tab open: the remote of
