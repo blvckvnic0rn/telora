@@ -9,8 +9,10 @@ import pytest
 from telora import app as app_module
 from telora import device as device_module
 from telora import discovery
+from telora import session as session_module
 from telora.config import AUDIO_MODES, DEFAULTS, QUALITIES, Config, new_tv, parse_address
 from telora.device import (
+    QUIET_CEC,
     Device,
     DeviceError,
     has_text_field,
@@ -317,6 +319,71 @@ def test_language_changes_at_once_and_is_kept(app, monkeypatch):
     assert app.config["language"] == "it"
     app.set_language("en")
     assert app.t("settings") == "Settings"
+
+
+def keep_session(app, tv, monkeypatch, settings):
+    """A session with input "keep" and a device on Android 14 whose HDMI-CEC settings are ``settings``."""
+    tv.update(input="keep", audio="pc")
+    app.config.save_tv(tv)
+    app.open_tv(tv["id"])
+    session, device = app.active, app.active.device
+    device.sdk, calls = 34, []
+    monkeypatch.setattr(device, "cec_settings", lambda: dict(settings))
+    monkeypatch.setattr(
+        device, "set_cec_settings", lambda values: (calls.append(dict(values)), settings.update(values))
+    )
+    monkeypatch.setattr(device, "turn_on", lambda switch_input=True: calls.append(("on", switch_input)))
+    monkeypatch.setattr(session_module.threading, "Timer", lambda delay, action: FakeTimer(action))
+    return session, calls
+
+
+class FakeTimer:
+    daemon = False
+    started = []
+
+    def __init__(self, action):
+        self.action = action
+
+    def start(self):
+        FakeTimer.started.append(self.action)
+
+
+def test_keep_changes_hdmi_cec_only_while_waking(app, tv, monkeypatch):
+    settings = {"power_control_mode": "to_tv", "power_state_change_on_active_source_lost": "standby_now"}
+    original = dict(settings)
+    session, calls = keep_session(app, tv, monkeypatch, settings)
+    FakeTimer.started.clear()
+    session._wake_quietly()
+    assert calls == [QUIET_CEC, ("on", False)] and tv["cec_saved"] == original
+    FakeTimer.started[0]()  # QUIET_SECONDS later
+    assert settings == original and tv["cec_saved"] == {}
+
+
+def test_settings_left_by_a_crash_are_put_back_at_start(app, tv, monkeypatch):
+    settings = dict(QUIET_CEC)
+    tv["cec_saved"] = {"power_control_mode": "to_tv", "power_state_change_on_active_source_lost": "standby_now"}
+    app.config.save_tv(tv)
+    monkeypatch.setattr(Device, "connect", lambda self, on_prompt=None: None)
+    monkeypatch.setattr(Device, "properties", lambda self: {})
+    monkeypatch.setattr(Device, "set_cec_settings", lambda self, values: settings.update(values))
+    app._restore_cec()
+    assert settings["power_control_mode"] == "to_tv" and tv["cec_saved"] == {}
+
+
+def test_keep_stops_the_video_of_a_device_gone_to_standby(app, tv, monkeypatch):
+    session, _ = keep_session(app, tv, monkeypatch, dict(QUIET_CEC))
+    closed = []
+    monkeypatch.setattr(type(session.view), "is_open", property(lambda self: True))
+    monkeypatch.setattr(session.view, "close", lambda: closed.append(True))
+    session.on_status({"awake": True})
+    assert not closed
+    session.on_status({"awake": False})
+    assert closed and session._closed_message == "asleep_keep"
+
+
+def test_keep_never_lets_scrcpy_wake_the_device():
+    assert "--no-power-on" in scrcpy_args(new_tv(input="keep"), HERE, "title", 60)
+    assert "--no-power-on" not in scrcpy_args(new_tv(), HERE, "title", 60)
 
 
 def test_keeping_the_tv_input_plays_the_sound_on_the_pc(app, tv):

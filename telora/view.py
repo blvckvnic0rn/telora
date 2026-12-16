@@ -63,6 +63,8 @@ def scrcpy_args(tv: dict, address: str, title: str, max_fps: int) -> list[str]:
         f"--video-bit-rate={bit_rate}M",
         "--mouse-bind=bh++",
     ]
+    if tv["input"] == "keep":
+        args.append("--no-power-on")  # Telora wakes the device, quietly (see Session.open)
     if tv["audio"] == "tv":
         args.append("--no-audio")
     elif tv["audio"] == "both":

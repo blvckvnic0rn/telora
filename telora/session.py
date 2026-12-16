@@ -11,7 +11,7 @@ from PIL import Image
 
 from . import win
 from .config import data_dir
-from .device import Device, DeviceError
+from .device import QUIET_CEC, QUIET_SECONDS, Device, DeviceError
 from .discovery import kind_of
 from .view import View
 
@@ -38,7 +38,7 @@ class Session:
         self.state = "closed"  # closed, opening, open
         self.message = ""  # code of a text shown in place of the video
         self.closed = False  # the tab is gone
-        self._woke = False  # Telora woke the device
+        self._closed_message = ""  # why the video was stopped on purpose
         self._busy = threading.Lock()
 
     @property
@@ -101,11 +101,16 @@ class Session:
         if self.tv["input"] == "keep" and self.tv["audio"] != "pc":
             self.app.config.save_tv(self.tv, audio="pc")
             self.app.push()
-        self._apply_input()
-        self._woke = not self.device.is_awake()
-        if self._woke:
+        self.restore_cec()  # left by a Telora that ended while waking the device
+        keep = self.tv["input"] == "keep"
+        if not self.device.is_awake():
             self.set_state("opening", "waking")
-        self.device.turn_on(switch_input=self.tv["input"] == "switch")
+            if keep and self.device.can_wake_quietly:
+                self._wake_quietly()
+            else:
+                self.device.turn_on(switch_input=not keep)
+        elif not keep:
+            self.device.turn_on()  # the TV may be off or on another input
         if not self.closed:
             self.view.open()
 
@@ -129,39 +134,49 @@ class Session:
         timer.start()
 
     def on_view_close(self, unexpected: bool) -> None:
-        self.set_state("closed", "err_view_closed" if unexpected else "")
+        message, self._closed_message = self._closed_message, ""
+        self.set_state("closed", "err_view_closed" if unexpected else message)
         self.app.window.refresh()
+
+    def on_status(self, status: dict) -> None:
+        """With input "keep", a device that went to sleep is not left under the mouse: a click would wake it the
+        usual way, and the TV would move to its input. "Show the TV" wakes it quietly."""
+        if self.tv["input"] == "keep" and status.get("awake") is False and self.view.is_open:
+            self._closed_message = "asleep_keep"
+            self.view.close()
 
     def close(self) -> None:
         self.closed = self.device.cancelled = True
         self.view.close()
         if self.tv["cec_saved"] and self.device.reached:
             try:
-                if self._woke and self.device.sdk < 31:
-                    # With CEC off, the device goes back to sleep unseen; turning CEC on again while it is awake
-                    # could make it claim the TV.
-                    self.device.turn_off()
-                    time.sleep(2)
-                self._restore_cec()
+                self.restore_cec()
             except DeviceError:
-                pass  # put back the next time the TV is opened
+                pass  # put back when Telora starts again
         self.device.close()
 
     # ---------------------------------------------------------------- TV input
-    def _apply_input(self) -> None:
-        """With input "keep", the device must not move the TV to its input, turn it on or off: see QUIET_CEC."""
-        if self.tv["input"] != "keep":
-            self._restore_cec()
-            return
-        quiet = self.device.quiet_cec()
-        if not self.tv["cec_saved"]:
-            current = self.device.cec_settings()
-            if current == quiet:
-                return  # already so: nothing to put back later
+    def _wake_quietly(self) -> None:
+        """Wake the device without moving the TV to its input: QUIET_CEC only for the moments of waking."""
+        current = self.device.cec_settings()
+        if current != QUIET_CEC:
             self.app.config.save_tv(self.tv, cec_saved=current)  # before the change, so a crash cannot lose them
-        self.device.set_cec_settings(quiet)
+            self.device.set_cec_settings(QUIET_CEC)
+        try:
+            self.device.turn_on(switch_input=False)
+        finally:
+            timer = threading.Timer(QUIET_SECONDS, self._restore_later)
+            timer.daemon = True
+            timer.start()
 
-    def _restore_cec(self) -> None:
+    def _restore_later(self) -> None:
+        try:
+            self.restore_cec()
+        except DeviceError as error:
+            log.warning("HDMI-CEC settings not put back yet: %s", error.code)  # tried again at the next start
+
+    def restore_cec(self) -> None:
+        """Put back the HDMI-CEC settings changed by _wake_quietly, if any."""
         if self.tv["cec_saved"]:
             self.device.set_cec_settings(self.tv["cec_saved"])
             self.app.config.save_tv(self.tv, cec_saved={})
@@ -197,15 +212,14 @@ class Session:
             changes["audio"] = "pc"
         if all(self.tv[name] == new for name, new in changes.items()):
             return
-        restart = key == "quality" or self.tv["audio"] != changes.get("audio", self.tv["audio"])
+        # scrcpy reads its options only at start; with "keep" it must not wake the device by itself
+        restart = key in ("quality", "input") or self.tv["audio"] != changes.get("audio", self.tv["audio"])
         self.app.config.save_tv(self.tv, **changes)
         self.app.push()
 
         def apply():
-            if key == "input" and self.state == "open":
-                self._apply_input()
-                if value == "switch":  # show the device on the TV now
-                    self.device.turn_on()
+            if key == "input" and value == "switch" and self.state == "open":
+                self.device.turn_on()  # show the device on the TV now
             if restart and self.view.is_open:  # scrcpy reads its options only at start
                 self.view.restart()
 
